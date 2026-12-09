@@ -86,8 +86,8 @@ export function WorkerGardes() {
                     </div>
                     {g.roomNom && <div className="text-xs text-muted-foreground">{g.roomNom}</div>}
                     <div className="mt-1 text-xs text-muted-foreground">
-                      Au lieu de <span className="font-medium text-foreground">{g.workerNom}</span>{" "}
-                      (en congé)
+                      Au lieu de <span className="font-medium text-foreground">{g.workerNom}</span>
+                      {g.enConge ? " (en congé)" : ""}
                     </div>
                   </div>
                 </div>

@@ -7,8 +7,8 @@ import { sendMail } from "@/lib/mail";
 import { getSetting } from "@/lib/settings";
 import { dateFr } from "@/lib/utils";
 
-// POST /api/gardes/:id/take — le vétérinaire connecté reprend la garde d'un
-// collègue en congé. Met à jour le brouillon ET la copie publiée (visible
+// POST /api/gardes/:id/take — le vétérinaire connecté reprend un créneau
+// libéré par un collègue. Met à jour le brouillon ET la copie publiée (visible
 // immédiatement par toute l'équipe), puis prévient la RH par email.
 export async function POST(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const guard = await requireSession();
@@ -30,17 +30,9 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
   const today = new Date().toISOString().slice(0, 10);
   if (d < today) return badRequest("Cette garde est déjà passée.");
 
-  // Le titulaire est-il bien en congé approuvé ce jour-là ?
-  const titulaireEnConge = await prisma.leaveRequest.findFirst({
-    where: {
-      workerId: item.workerId,
-      status: "APPROUVE",
-      dateDebut: { lte: new Date(`${d}T00:00:00.000Z`) },
-      dateFin: { gte: new Date(`${d}T00:00:00.000Z`) },
-    },
-  });
-  if (!titulaireEnConge) {
-    return badRequest("Cette garde n'est plus à reprendre (le titulaire n'est pas en congé).");
+  // Le créneau est-il toujours dans la bourse aux gardes ?
+  if (!item.aReprendre) {
+    return badRequest("Ce créneau n'est plus à reprendre.");
   }
 
   // Le repreneur est-il lui-même en congé ce jour-là ?
@@ -56,7 +48,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
 
   // Chevauchement avec les créneaux existants du repreneur ?
   const mesItems = await prisma.scheduleItem.findMany({
-    where: { status: "DRAFT", workerId: user.workerId, date: item.date },
+    where: { status: "DRAFT", workerId: user.workerId, date: item.date, aReprendre: false },
   });
   const clash = mesItems.find((m) => overlaps(item.heureDebut, item.heureFin, m.heureDebut, m.heureFin));
   if (clash) {
@@ -69,10 +61,13 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
 
   // Réassignation : brouillon + copie publiée (via sourceId) en une transaction.
   await prisma.$transaction([
-    prisma.scheduleItem.update({ where: { id }, data: { workerId: user.workerId } }),
+    prisma.scheduleItem.update({
+      where: { id },
+      data: { workerId: user.workerId, aReprendre: false },
+    }),
     prisma.scheduleItem.updateMany({
       where: { sourceId: id, status: "PUBLISHED" },
-      data: { workerId: user.workerId },
+      data: { workerId: user.workerId, aReprendre: false },
     }),
   ]);
 

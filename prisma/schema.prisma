@@ -147,6 +147,12 @@ model ScheduleItem {
   heureFin    String // "HH:mm"
   status      ItemStatus @default(DRAFT)
 
+  // Créneau « à reprendre » : son titulaire est en congé (ou la RH l'a libéré
+  // à la main). Il disparaît du planning du titulaire, ne compte plus comme
+  // une incohérence, et s'affiche dans la bourse aux gardes jusqu'à ce qu'un
+  // collègue le reprenne.
+  aReprendre Boolean @default(false)
+
   // Pour un créneau PUBLISHED : id du créneau DRAFT dont il est la copie publiée.
   // Permet de mettre à jour (et non recréer) les copies publiées à chaque
   // publication, ce qui préserve les liens de réclamations.
@@ -170,6 +176,7 @@ model ScheduleItem {
   // Les écrans n'affichent qu'une période à la fois : l'index composé évite de
   // parcourir tout le planning pour en extraire une semaine.
   @@index([status, date])
+  @@index([aReprendre])
   @@index([date])
   @@index([workerId])
   @@index([roomId])

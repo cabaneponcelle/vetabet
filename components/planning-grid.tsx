@@ -111,16 +111,24 @@ export function PlanningGrid({
                         <button
                           key={it.id}
                           onClick={() => onEventClick?.(it)}
-                          title={`${it.heureDebut}–${it.heureFin} · ${it.activityNom ?? it.titre ?? ""}${it.roomNom ? ` · ${it.roomNom}` : ""}`}
+                          title={`${it.heureDebut}–${it.heureFin} · ${it.activityNom ?? it.titre ?? ""}${it.roomNom ? ` · ${it.roomNom}` : ""}${it.aReprendre ? " · à reprendre" : ""}`}
                           className="w-full rounded px-1.5 py-0.5 text-left leading-tight"
                           style={{
                             backgroundColor: it.activityCouleur || it.roomCouleur || "#e2e8f0",
                             borderLeft: `4px solid ${it.roomCouleur || it.activityCouleur || "#94a3b8"}`,
                             color: "#0f172a",
+                            // Créneau libéré (titulaire en congé) : pâle et
+                            // hachuré tant que personne ne l'a repris.
+                            ...(it.aReprendre
+                              ? { opacity: 0.6, outline: "2px dashed rgba(0,0,0,.35)", outlineOffset: -2 }
+                              : {}),
                           }}
                         >
                           <span className="font-semibold">{it.heureDebut}–{it.heureFin}</span>{" "}
-                          <span>{it.activityNom ?? it.titre ?? ""}</span>
+                          <span>
+                            {it.aReprendre ? "↻ " : ""}
+                            {it.activityNom ?? it.titre ?? ""}
+                          </span>
                           {it.roomNom && <span className="block opacity-70">{it.roomNom}</span>}
                         </button>
                       ))}

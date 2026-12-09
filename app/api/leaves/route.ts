@@ -76,7 +76,16 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  const creneauxConge = status === "APPROUVE" ? await appliquerConge(leave, true) : 0;
+  const effet = status === "APPROUVE" ? await appliquerConge(leave, true) : null;
 
-  return NextResponse.json({ id: leave.id, ok: true, status, creneauxConge }, { status: 201 });
+  return NextResponse.json(
+    {
+      id: leave.id,
+      ok: true,
+      status,
+      creneauxConge: effet?.joursConge ?? 0,
+      liberes: effet?.liberes ?? 0,
+    },
+    { status: 201 },
+  );
 }

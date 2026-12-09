@@ -21,6 +21,7 @@ export const scheduleItemSchema = z.object({
   roomId: z.string().nullish(),
   activityId: z.string().nullish(),
   status: z.enum(["DRAFT", "PUBLISHED"]).optional(),
+  aReprendre: z.boolean().optional(),
 });
 
 export const workerSchema = z.object({

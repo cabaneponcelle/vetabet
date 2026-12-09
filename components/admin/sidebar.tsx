@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   MessageSquare,
   Plane,
+  Repeat,
   Settings,
   LogOut,
   Menu,
@@ -35,6 +36,7 @@ const NAV = [
   { href: "/admin/incoherences", label: "Incohérences", icon: AlertTriangle },
   { href: "/admin/reclamations", label: "Réclamations", icon: MessageSquare },
   { href: "/admin/conges", label: "Congés", icon: Plane },
+  { href: "/admin/a-reprendre", label: "À reprendre", icon: Repeat },
   { href: "/admin/parametres", label: "Paramètres", icon: Settings },
 ];
 

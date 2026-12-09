@@ -36,6 +36,9 @@ export interface SerializedItem {
   activityId: string | null;
   activityNom: string | null;
   activityCouleur: string | null;
+  // Créneau libéré : le titulaire est en congé (ou la RH l'a libéré), il est
+  // dans la bourse aux gardes et masqué du planning de la personne.
+  aReprendre: boolean;
   updatedAt: string; // ISO — sert à détecter les modifications non publiées
 }
 
@@ -65,6 +68,7 @@ export function serializeItem(it: ItemWithRelations): SerializedItem {
     activityId: it.activityId,
     activityNom: it.activity?.nom ?? null,
     activityCouleur: it.activity?.couleur ?? null,
+    aReprendre: it.aReprendre,
     updatedAt: it.updatedAt.toISOString(),
   };
 }
@@ -75,6 +79,7 @@ interface LoadFilter {
   to?: string;
   workerId?: string;
   roomId?: string;
+  aReprendre?: boolean; // true : seulement les libérés ; false : seulement les autres
 }
 
 export async function loadItems(filter: LoadFilter = {}): Promise<SerializedItem[]> {
@@ -82,6 +87,7 @@ export async function loadItems(filter: LoadFilter = {}): Promise<SerializedItem
   if (filter.status) where.status = filter.status;
   if (filter.workerId) where.workerId = filter.workerId;
   if (filter.roomId) where.roomId = filter.roomId;
+  if (filter.aReprendre !== undefined) where.aReprendre = filter.aReprendre;
   if (filter.from || filter.to) {
     where.date = {};
     if (filter.from) where.date.gte = new Date(`${filter.from}T00:00:00.000Z`);
@@ -112,7 +118,9 @@ export async function loadConflictsCached(status: ItemStatus = "DRAFT"): Promise
 // supprimés : c'est l'affichage qui décide de les masquer).
 export async function loadConflicts(status: ItemStatus = "DRAFT"): Promise<Conflict[]> {
   const [items, workers, rooms, ignoredKeys] = await Promise.all([
-    prisma.scheduleItem.findMany({ where: { status }, include: itemInclude }),
+    // Les créneaux « à reprendre » attendent un volontaire : ils ne sont plus
+    // imputés à leur titulaire, donc ils ne produisent plus d'incohérence.
+    prisma.scheduleItem.findMany({ where: { status, aReprendre: false }, include: itemInclude }),
     prisma.worker.findMany({ include: { user: true } }),
     prisma.room.findMany(),
     getIgnoredConflictKeys(),

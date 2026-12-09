@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Trash2 } from "lucide-react";
+import { Trash2, Repeat } from "lucide-react";
 import type { ReferenceData } from "@/lib/reference";
 import type { SerializedItem } from "@/lib/schedule";
 
@@ -40,6 +40,9 @@ export function ScheduleItemDialog({ open, onClose, onSaved, reference, item, de
     roomId: "",
     activityId: "",
   });
+  // Libéré à la main : le créneau quitte le planning de la personne et part
+  // dans la bourse aux gardes, sans passer par un congé.
+  const [aReprendre, setAReprendre] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,6 +50,7 @@ export function ScheduleItemDialog({ open, onClose, onSaved, reference, item, de
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setAReprendre(item?.aReprendre ?? false);
     if (item) {
       setForm({
         titre: item.titre ?? "",
@@ -85,7 +89,7 @@ export function ScheduleItemDialog({ open, onClose, onSaved, reference, item, de
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify(item ? { ...form, aReprendre } : form),
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
@@ -99,6 +103,10 @@ export function ScheduleItemDialog({ open, onClose, onSaved, reference, item, de
       setSaving(false);
     }
   }
+
+  const libelleLiberation = aReprendre
+    ? "À reprendre — ce créneau est proposé à l'équipe dans l'onglet Gardes."
+    : "Mettre à reprendre — le créneau quitte le planning de la personne et est proposé à l'équipe.";
 
   async function remove() {
     if (!item) return;
@@ -179,6 +187,25 @@ export function ScheduleItemDialog({ open, onClose, onSaved, reference, item, de
           <Label>Note / description</Label>
           <Textarea value={form.description} onChange={(e) => set("description", e.target.value)} />
         </div>
+
+        {item && (
+          <label
+            className={`flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-sm ${
+              aReprendre ? "border-warning bg-warning/10" : "border-border"
+            }`}
+          >
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={aReprendre}
+              onChange={(e) => setAReprendre(e.target.checked)}
+            />
+            <span className="flex items-start gap-1.5">
+              <Repeat className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+              {libelleLiberation}
+            </span>
+          </label>
+        )}
 
         {error && <p className="text-sm text-danger">{error}</p>}
 

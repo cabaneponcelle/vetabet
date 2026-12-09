@@ -35,9 +35,20 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       ...(d.workerId !== undefined ? { workerId: d.workerId || null } : {}),
       ...(d.roomId !== undefined ? { roomId: d.roomId || null } : {}),
       ...(d.activityId !== undefined ? { activityId: d.activityId || null } : {}),
+      ...(d.aReprendre !== undefined ? { aReprendre: d.aReprendre } : {}),
     },
     include: itemInclude,
   });
+
+  // La copie publiée suit immédiatement : le créneau libéré disparaît du
+  // planning de la personne sans attendre la prochaine publication.
+  if (d.aReprendre !== undefined && d.aReprendre !== existing.aReprendre) {
+    await prisma.scheduleItem.updateMany({
+      where: { sourceId: id, status: "PUBLISHED" },
+      data: { aReprendre: d.aReprendre },
+    });
+  }
+
   return NextResponse.json(serializeItem(updated));
 }
 

@@ -5,6 +5,7 @@ import {
   Plus,
   CopyPlus,
   DoorOpen,
+  CalendarOff,
   CalendarDays,
   Table2,
   Columns3,
@@ -61,6 +62,7 @@ export function PlanningClient({ reference }: { reference: ReferenceData }) {
   const [lastPub, setLastPub] = useState<string | null>(null);
   const [aPublier, setAPublier] = useState(0);
   const [dupOpen, setDupOpen] = useState(false);
+  const [ferieOpen, setFerieOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fenetre, setFenetre] = useState(() =>
     fenetreAutour(mondayOf(new Date().toISOString().slice(0, 10))),
@@ -221,6 +223,9 @@ export function PlanningClient({ reference }: { reference: ReferenceData }) {
           <Button variant="outline" onClick={assignRooms} disabled={busy}>
             <DoorOpen className="h-4 w-4" /> Attribuer salles consult
           </Button>
+          <Button variant="outline" onClick={() => setFerieOpen(true)}>
+            <CalendarOff className="h-4 w-4" /> Jour férié
+          </Button>
         </div>
 
         <ActivityLegend activities={reference.activities} />
@@ -316,6 +321,18 @@ export function PlanningClient({ reference }: { reference: ReferenceData }) {
         defaults={defaults}
       />
 
+      {ferieOpen && (
+        <JourFerieDialog
+          date={viewDate}
+          items={items}
+          onClose={() => setFerieOpen(false)}
+          onDone={() => {
+            setFerieOpen(false);
+            refresh();
+          }}
+        />
+      )}
+
       {dupOpen && (
         <DuplicateDialog
           sourceMonday={viewMonday}
@@ -327,6 +344,84 @@ export function PlanningClient({ reference }: { reference: ReferenceData }) {
         />
       )}
     </div>
+  );
+}
+
+// Vide une journée d'un coup : un jour férié, personne ne travaille, et
+// décocher les plages une par une prenait plus de temps que de les créer.
+// Les blocs « Congé » restent : ils appartiennent aux congés approuvés.
+function JourFerieDialog({
+  date,
+  items,
+  onClose,
+  onDone,
+}: {
+  date: string;
+  items: SerializedItem[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [jour, setJour] = useState(date);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Estimation à partir de la fenêtre déjà chargée (le serveur fait foi).
+  const duJour = items.filter((i) => i.date === jour);
+  const aVider = duJour.filter((i) => i.activityNom !== "Congé").length;
+  const conges = duJour.length - aVider;
+
+  async function run() {
+    if (
+      !confirm(
+        `Vider le ${dateFr(jour)} : ${aVider} créneau(x) seront supprimés du brouillon. Continuer ?`,
+      )
+    )
+      return;
+    setBusy(true);
+    setError(null);
+    const res = await fetch("/api/schedule/jour-ferie", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: jour }),
+    });
+    const j = await res.json();
+    if (!res.ok) {
+      setError(j.error ?? "Erreur");
+      setBusy(false);
+      return;
+    }
+    alert(
+      `${j.supprimes} créneau(x) supprimé(s)${j.congesConserves ? `, ${j.congesConserves} bloc(s) « Congé » conservé(s)` : ""}.`,
+    );
+    onDone();
+  }
+
+  return (
+    <Dialog open onClose={onClose} title="Jour férié — vider la journée">
+      <div className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          Supprime d&apos;un coup tous les créneaux du brouillon pour la date choisie. Les blocs
+          « Congé » sont conservés.
+        </p>
+        <div>
+          <Label>Date</Label>
+          <Input type="date" value={jour} onChange={(e) => setJour(e.target.value)} />
+        </div>
+        <p>
+          <strong>{aVider}</strong> créneau(x) à supprimer d&apos;après la vue actuelle
+          {conges > 0 ? ` · ${conges} bloc(s) « Congé » conservé(s)` : ""}.
+        </p>
+        {error && <p className="text-danger">{error}</p>}
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="outline" onClick={onClose} disabled={busy}>
+            Annuler
+          </Button>
+          <Button variant="danger" onClick={run} disabled={busy}>
+            {busy ? "Suppression…" : "Vider la journée"}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 

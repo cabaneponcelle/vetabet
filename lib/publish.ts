@@ -24,6 +24,7 @@ const CHAMPS = [
   "roomId",
   "activityId",
   "createdBy",
+  "aReprendre",
 ] as const;
 
 type Item = Prisma.ScheduleItemGetPayload<object>;
@@ -83,6 +84,7 @@ export async function publishPlanning(): Promise<PublishResult> {
       roomId: d.roomId,
       activityId: d.activityId,
       createdBy: d.createdBy,
+      aReprendre: d.aReprendre,
     };
     const existing = pubBySource.get(d.id);
     if (!existing) {

@@ -270,7 +270,7 @@ export function PlanningDay({
                       <button
                         key={it.id}
                         onClick={() => onEventClick?.(it)}
-                        title={`${it.heureDebut}–${it.heureFin} · ${libelle}${it.roomNom ? ` · ${it.roomNom}` : ""}`}
+                        title={`${it.heureDebut}–${it.heureFin} · ${libelle}${it.roomNom ? ` · ${it.roomNom}` : ""}${it.aReprendre ? " · à reprendre" : ""}`}
                         /* flex-col : sans cela le navigateur centre le contenu
                            d'un bouton verticalement, et le libellé flottait au
                            milieu des créneaux longs au lieu d'être en haut. */
@@ -284,11 +284,17 @@ export function PlanningDay({
                           color: texteSur(fond),
                           borderLeft: it.roomCouleur ? `3px solid ${it.roomCouleur}` : undefined,
                           paddingTop: compact ? 0 : 2,
+                          // Créneau libéré : hachuré et pâle, il n'est plus tenu
+                          // par son titulaire tant que personne ne l'a repris.
+                          ...(it.aReprendre
+                            ? { opacity: 0.6, outline: "2px dashed rgba(0,0,0,.35)", outlineOffset: -2 }
+                            : {}),
                         }}
                       >
                         {compact ? (
                           <span className="block truncate text-[10px]">
                             <span className="font-semibold tabular-nums">{it.heureDebut}</span>{" "}
+                            {it.aReprendre ? "↻ " : ""}
                             {libelle}
                           </span>
                         ) : (
@@ -296,7 +302,10 @@ export function PlanningDay({
                             <span className="block text-[10px] font-semibold tabular-nums">
                               {it.heureDebut}–{it.heureFin}
                             </span>
-                            <span className="block text-[11px]">{libelle}</span>
+                            <span className="block text-[11px]">
+                              {it.aReprendre ? "↻ " : ""}
+                              {libelle}
+                            </span>
                             {it.roomNom && h > 60 && (
                               <span className="block text-[10px] opacity-75">{it.roomNom}</span>
                             )}

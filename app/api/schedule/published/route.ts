@@ -32,6 +32,9 @@ export async function GET(req: NextRequest) {
     to: sp.get("to") ?? undefined,
     workerId,
     roomId: sp.get("roomId") ?? undefined,
+    // Un créneau libéré n'appartient plus à personne tant qu'il n'est pas
+    // repris : il vit dans l'onglet Gardes, pas dans le planning.
+    aReprendre: false,
   });
 
   return NextResponse.json({ items, globalAutorise });
