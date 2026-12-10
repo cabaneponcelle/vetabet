@@ -31,6 +31,7 @@ export interface Reprise {
   heureFin: string;
   titre: string | null;
   activityNom: string | null;
+  activityCouleur: string | null;
   roomNom: string | null;
   repreneurNom: string | null; // qui tient le créneau désormais
   titulaireNom: string | null; // qui le tenait avant (null = créneau ouvert)
@@ -127,6 +128,7 @@ export async function loadReprises(opts: Options = {}): Promise<Reprise[]> {
     heureFin: it.heureFin,
     titre: it.titre,
     activityNom: it.activity?.nom ?? null,
+    activityCouleur: it.activity?.couleur ?? null,
     roomNom: it.room?.nom ?? null,
     repreneurNom: it.worker ? `${it.worker.user.prenom} ${it.worker.user.nom}`.trim() : null,
     titulaireNom: it.repriseDe ? (nomParId.get(it.repriseDe) ?? null) : null,

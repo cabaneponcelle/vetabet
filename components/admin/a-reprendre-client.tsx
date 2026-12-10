@@ -1,7 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Repeat, Trash2, Undo2, RefreshCw, Plus, FileSpreadsheet, UserPlus } from "lucide-react";
+import {
+  Repeat,
+  Trash2,
+  Undo2,
+  RefreshCw,
+  Plus,
+  FileSpreadsheet,
+  UserPlus,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+} from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -12,20 +23,58 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { dateFr, addDaysStr } from "@/lib/utils";
 import type { ReferenceData } from "@/lib/reference";
-import type { GardeReprenable } from "@/lib/gardes";
+import type { GardeReprenable, Reprise } from "@/lib/gardes";
 
 const OUVERT = "Créneau ouvert"; // libellé des créneaux sans titulaire
 
+type Tri = { col: string; dir: 1 | -1 };
+
+// En-tête de colonne cliquable : un clic trie, un second inverse l'ordre.
+function TriTH({
+  col,
+  tri,
+  setTri,
+  className,
+  children,
+}: {
+  col: string;
+  tri: Tri;
+  setTri: (t: Tri) => void;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const actif = tri.col === col;
+  const Fleche = !actif ? ArrowUpDown : tri.dir === 1 ? ArrowUp : ArrowDown;
+  return (
+    <TH className={className}>
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 hover:text-foreground"
+        onClick={() => setTri({ col, dir: actif && tri.dir === 1 ? -1 : 1 })}
+      >
+        {children}
+        <Fleche className={`h-3 w-3 ${actif ? "opacity-100" : "opacity-30"}`} />
+      </button>
+    </TH>
+  );
+}
+
+const comparer = (a: string, b: string) => a.localeCompare(b, "fr");
+
 // Écran RH de la bourse aux gardes : tout ce qui a quitté le planning d'une
-// personne en congé atterrit ici. Deux issues possibles pour chaque ligne —
-// un collègue la reprend (onglet Gardes), ou la RH la retire parce que ce
-// créneau n'a tout simplement pas lieu d'être pendant l'absence.
+// personne en congé atterrit ici. Trois issues possibles pour chaque ligne —
+// un collègue la reprend (onglet Gardes), la RH l'attribue elle-même, ou elle
+// la retire parce que ce créneau n'a pas lieu d'être pendant l'absence.
+// Le second onglet garde la trace de tout ce qui a déjà été repris.
 export function AReprendreClient({ reference }: { reference: ReferenceData }) {
+  const [vue, setVue] = useState<"bourse" | "reprises">("bourse");
   const [items, setItems] = useState<GardeReprenable[] | null>(null);
+  const [reprises, setReprises] = useState<Reprise[] | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [travailleur, setTravailleur] = useState("");
   const [activite, setActivite] = useState("");
   const [tout, setTout] = useState(false); // inclure les dates passées
+  const [tri, setTri] = useState<Tri>({ col: "date", dir: 1 });
   const [nouveauOuvert, setNouveauOuvert] = useState(false);
   // Créneaux à attribuer : la sélection, ou la seule ligne cliquée.
   const [aAttribuer, setAAttribuer] = useState<string[] | null>(null);
@@ -33,38 +82,81 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/a-reprendre${tout ? "?tout=1" : ""}`);
-    setItems(res.ok ? await res.json() : []);
+    const q = tout ? "?tout=1" : "";
+    const [a, b] = await Promise.all([
+      fetch(`/api/a-reprendre${q}`),
+      fetch(`/api/a-reprendre/reprises${q}`),
+    ]);
+    setItems(a.ok ? await a.json() : []);
+    setReprises(b.ok ? await b.json() : []);
     setSel(new Set());
   }, [tout]);
   useEffect(() => {
     load();
   }, [load]);
 
-  const travailleurs = useMemo(
-    () =>
-      [...new Set((items ?? []).map((i) => i.workerNom ?? OUVERT))].sort((a, b) =>
-        a.localeCompare(b),
-      ),
-    [items],
-  );
-  const activites = useMemo(
-    () =>
-      [...new Set((items ?? []).map((i) => i.activityNom ?? i.titre ?? "Sans activité"))].sort(
-        (a, b) => a.localeCompare(b),
-      ),
-    [items],
-  );
+  // Les listes déroulantes suivent l'onglet affiché : dans l'historique, la
+  // première colonne n'est plus le titulaire mais la personne qui a repris.
+  const gens = useMemo(() => {
+    const l =
+      vue === "bourse"
+        ? (items ?? []).map((i) => i.workerNom ?? OUVERT)
+        : (reprises ?? []).map((r) => r.repreneurNom ?? "—");
+    return [...new Set(l)].sort(comparer);
+  }, [vue, items, reprises]);
 
-  const shown = useMemo(
-    () =>
-      (items ?? []).filter(
+  const activites = useMemo(() => {
+    const l =
+      vue === "bourse"
+        ? (items ?? []).map((i) => i.activityNom ?? i.titre ?? "Sans activité")
+        : (reprises ?? []).map((r) => r.activityNom ?? r.titre ?? "Sans activité");
+    return [...new Set(l)].sort(comparer);
+  }, [vue, items, reprises]);
+
+  const shown = useMemo(() => {
+    const cles: Record<string, (i: GardeReprenable) => string> = {
+      date: (i) => i.date + i.heureDebut,
+      activite: (i) => i.activityNom ?? i.titre ?? "",
+      titulaire: (i) => i.workerNom ?? "",
+    };
+    const cle = cles[tri.col] ?? cles.date;
+    return (items ?? [])
+      .filter(
         (i) =>
           (!travailleur || (i.workerNom ?? OUVERT) === travailleur) &&
           (!activite || (i.activityNom ?? i.titre ?? "Sans activité") === activite),
-      ),
-    [items, travailleur, activite],
-  );
+      )
+      .sort(
+        (a, b) => comparer(cle(a), cle(b)) * tri.dir || comparer(cles.date(a), cles.date(b)),
+      );
+  }, [items, travailleur, activite, tri]);
+
+  const reprisesVues = useMemo(() => {
+    const cles: Record<string, (r: Reprise) => string> = {
+      date: (r) => r.date + r.heureDebut,
+      activite: (r) => r.activityNom ?? r.titre ?? "",
+      titulaire: (r) => r.repreneurNom ?? "",
+      ancien: (r) => r.titulaireNom ?? "",
+      quand: (r) => r.repriseLe,
+    };
+    const cle = cles[tri.col] ?? cles.date;
+    return (reprises ?? [])
+      .filter(
+        (r) =>
+          (!travailleur || (r.repreneurNom ?? "—") === travailleur) &&
+          (!activite || (r.activityNom ?? r.titre ?? "Sans activité") === activite),
+      )
+      .sort(
+        (a, b) => comparer(cle(a), cle(b)) * tri.dir || comparer(cles.date(a), cles.date(b)),
+      );
+  }, [reprises, travailleur, activite, tri]);
+
+  function changerVue(v: "bourse" | "reprises") {
+    setVue(v);
+    setTravailleur("");
+    setActivite("");
+    setSel(new Set());
+  }
 
   function toggle(id: string) {
     setSel((s) => {
@@ -110,6 +202,20 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
     }
   }
 
+  const onglet = (v: "bourse" | "reprises", libelle: string, n: number | null) => (
+    <button
+      type="button"
+      onClick={() => changerVue(v)}
+      className={
+        "rounded-md px-3 py-1.5 text-sm font-medium transition " +
+        (vue === v ? "bg-primary text-white" : "text-muted-foreground hover:bg-muted")
+      }
+    >
+      {libelle}
+      {n === null ? "" : ` (${n})`}
+    </button>
+  );
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -118,8 +224,9 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
             <Repeat className="h-5 w-5 text-primary" /> Créneaux à reprendre
           </h1>
           <p className="text-sm text-muted-foreground">
-            Sortis du planning de leur titulaire (congé), proposés à l&apos;équipe dans
-            l&apos;onglet Gardes. Retirez ceux qui n&apos;ont pas à être repris.
+            {vue === "bourse"
+              ? "Sortis du planning de leur titulaire (congé), proposés à l'équipe dans l'onglet Gardes. Attribuez-les, ou retirez ceux qui n'ont pas à être repris."
+              : "Tout ce qui a été repris : par qui, à la place de qui, et quand."}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -137,10 +244,17 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
           <Button variant="outline" onClick={load} disabled={busy}>
             <RefreshCw className="h-4 w-4" /> Actualiser
           </Button>
-          <Button onClick={() => setNouveauOuvert(true)}>
-            <Plus className="h-4 w-4" /> Créer une plage
-          </Button>
+          {vue === "bourse" && (
+            <Button onClick={() => setNouveauOuvert(true)}>
+              <Plus className="h-4 w-4" /> Créer une plage
+            </Button>
+          )}
         </div>
+      </div>
+
+      <div className="flex w-fit gap-1 rounded-lg bg-muted/60 p-1">
+        {onglet("bourse", "À reprendre", items?.length ?? null)}
+        {onglet("reprises", "Déjà repris", reprises?.length ?? null)}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -149,8 +263,8 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
           value={travailleur}
           onChange={(e) => setTravailleur(e.target.value)}
         >
-          <option value="">Tous les titulaires</option>
-          {travailleurs.map((t) => (
+          <option value="">{vue === "bourse" ? "Tous les titulaires" : "Tous les repreneurs"}</option>
+          {gens.map((t) => (
             <option key={t} value={t}>
               {t}
             </option>
@@ -168,34 +282,41 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
           <input type="checkbox" checked={tout} onChange={(e) => setTout(e.target.checked)} />
           Inclure les dates passées
         </label>
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">
-            {sel.size > 0 ? `${sel.size} sélectionné(s)` : `${shown.length} créneau(x)`}
+        {vue === "bourse" && (
+          <div className="ml-auto flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">
+              {sel.size > 0 ? `${sel.size} sélectionné(s)` : `${shown.length} créneau(x)`}
+            </span>
+            <Button
+              size="sm"
+              disabled={busy || sel.size === 0}
+              onClick={() => setAAttribuer([...sel])}
+            >
+              <UserPlus className="h-4 w-4" /> Attribuer à…
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy || sel.size === 0}
+              onClick={() => agir([...sel], "rendre")}
+            >
+              <Undo2 className="h-4 w-4" /> Rendre au titulaire
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={busy || sel.size === 0}
+              onClick={() => agir([...sel], "supprimer")}
+            >
+              <Trash2 className="h-4 w-4" /> Supprimer
+            </Button>
+          </div>
+        )}
+        {vue === "reprises" && (
+          <span className="ml-auto text-sm text-muted-foreground">
+            {reprisesVues.length} reprise(s)
           </span>
-          <Button
-            size="sm"
-            disabled={busy || sel.size === 0}
-            onClick={() => setAAttribuer([...sel])}
-          >
-            <UserPlus className="h-4 w-4" /> Attribuer à…
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy || sel.size === 0}
-            onClick={() => agir([...sel], "rendre")}
-          >
-            <Undo2 className="h-4 w-4" /> Rendre au titulaire
-          </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            disabled={busy || sel.size === 0}
-            onClick={() => agir([...sel], "supprimer")}
-          >
-            <Trash2 className="h-4 w-4" /> Supprimer
-          </Button>
-        </div>
+        )}
       </div>
 
       {msg && (
@@ -204,90 +325,155 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
 
       <Card>
         <CardContent className="p-0">
-          {items === null ? (
+          {vue === "bourse" ? (
+            items === null ? (
+              <p className="p-6 text-sm text-muted-foreground">Chargement…</p>
+            ) : shown.length === 0 ? (
+              <p className="p-10 text-center text-sm text-muted-foreground">
+                Aucun créneau à reprendre.
+              </p>
+            ) : (
+              <Table>
+                <THead>
+                  <TR>
+                    <TH className="w-8">
+                      <input type="checkbox" checked={tousCoches} onChange={toggleTout} />
+                    </TH>
+                    <TriTH col="date" tri={tri} setTri={setTri}>
+                      Date
+                    </TriTH>
+                    <TH>Horaire</TH>
+                    <TriTH col="activite" tri={tri} setTri={setTri}>
+                      Activité
+                    </TriTH>
+                    <TriTH col="titulaire" tri={tri} setTri={setTri}>
+                      Titulaire
+                    </TriTH>
+                    <TH>Salle</TH>
+                    <TH className="text-right">Actions</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {shown.map((g) => (
+                    <TR key={g.id}>
+                      <TD>
+                        <input
+                          type="checkbox"
+                          checked={sel.has(g.id)}
+                          onChange={() => toggle(g.id)}
+                        />
+                      </TD>
+                      <TD className="whitespace-nowrap">{dateFr(g.date)}</TD>
+                      <TD className="whitespace-nowrap">
+                        {g.heureDebut}–{g.heureFin}
+                      </TD>
+                      <TD>
+                        <span className="flex items-center gap-2">
+                          <span
+                            className="inline-block h-3 w-3 shrink-0 rounded-sm"
+                            style={{ backgroundColor: g.activityCouleur || "#94a3b8" }}
+                          />
+                          {g.activityNom ?? g.titre ?? "—"}
+                        </span>
+                      </TD>
+                      <TD className="whitespace-nowrap">
+                        {g.workerNom ? (
+                          <>
+                            {g.workerNom}{" "}
+                            {!g.enConge && <Badge variant="warning">libéré à la main</Badge>}
+                          </>
+                        ) : (
+                          <Badge variant="primary">créneau ouvert</Badge>
+                        )}
+                      </TD>
+                      <TD className="text-xs text-muted-foreground">{g.roomNom ?? "—"}</TD>
+                      <TD>
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            size="sm"
+                            title="Attribuer ce créneau à un vétérinaire"
+                            disabled={busy}
+                            onClick={() => setAAttribuer([g.id])}
+                          >
+                            <UserPlus className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            title="Rendre ce créneau à son titulaire"
+                            disabled={busy}
+                            onClick={() => agir([g.id], "rendre")}
+                          >
+                            <Undo2 className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            title="Supprimer ce créneau du planning"
+                            disabled={busy}
+                            onClick={() => agir([g.id], "supprimer")}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            )
+          ) : reprises === null ? (
             <p className="p-6 text-sm text-muted-foreground">Chargement…</p>
-          ) : shown.length === 0 ? (
+          ) : reprisesVues.length === 0 ? (
             <p className="p-10 text-center text-sm text-muted-foreground">
-              Aucun créneau à reprendre.
+              Aucune reprise enregistrée{tout ? "" : " à partir d'aujourd'hui"}.
             </p>
           ) : (
             <Table>
               <THead>
                 <TR>
-                  <TH className="w-8">
-                    <input type="checkbox" checked={tousCoches} onChange={toggleTout} />
-                  </TH>
-                  <TH>Date</TH>
+                  <TriTH col="date" tri={tri} setTri={setTri}>
+                    Date
+                  </TriTH>
                   <TH>Horaire</TH>
-                  <TH>Activité</TH>
-                  <TH>Titulaire</TH>
+                  <TriTH col="activite" tri={tri} setTri={setTri}>
+                    Activité
+                  </TriTH>
+                  <TriTH col="titulaire" tri={tri} setTri={setTri}>
+                    Repris par
+                  </TriTH>
+                  <TriTH col="ancien" tri={tri} setTri={setTri}>
+                    À la place de
+                  </TriTH>
                   <TH>Salle</TH>
-                  <TH className="text-right">Actions</TH>
+                  <TriTH col="quand" tri={tri} setTri={setTri} className="text-right">
+                    Repris le
+                  </TriTH>
                 </TR>
               </THead>
               <TBody>
-                {shown.map((g) => (
-                  <TR key={g.id}>
-                    <TD>
-                      <input
-                        type="checkbox"
-                        checked={sel.has(g.id)}
-                        onChange={() => toggle(g.id)}
-                      />
-                    </TD>
-                    <TD className="whitespace-nowrap">{dateFr(g.date)}</TD>
+                {reprisesVues.map((r) => (
+                  <TR key={r.id}>
+                    <TD className="whitespace-nowrap">{dateFr(r.date)}</TD>
                     <TD className="whitespace-nowrap">
-                      {g.heureDebut}–{g.heureFin}
+                      {r.heureDebut}–{r.heureFin}
                     </TD>
                     <TD>
                       <span className="flex items-center gap-2">
                         <span
                           className="inline-block h-3 w-3 shrink-0 rounded-sm"
-                          style={{ backgroundColor: g.activityCouleur || "#94a3b8" }}
+                          style={{ backgroundColor: r.activityCouleur || "#94a3b8" }}
                         />
-                        {g.activityNom ?? g.titre ?? "—"}
+                        {r.activityNom ?? r.titre ?? "—"}
                       </span>
                     </TD>
+                    <TD className="whitespace-nowrap font-medium">{r.repreneurNom ?? "—"}</TD>
                     <TD className="whitespace-nowrap">
-                      {g.workerNom ? (
-                        <>
-                          {g.workerNom}{" "}
-                          {!g.enConge && <Badge variant="warning">libéré à la main</Badge>}
-                        </>
-                      ) : (
-                        <Badge variant="primary">créneau ouvert</Badge>
-                      )}
+                      {r.titulaireNom ?? <Badge variant="primary">créneau ouvert</Badge>}
                     </TD>
-                    <TD className="text-xs text-muted-foreground">{g.roomNom ?? "—"}</TD>
-                    <TD>
-                      <div className="flex justify-end gap-1">
-                        <Button
-                          size="sm"
-                          title="Attribuer ce créneau à un vétérinaire"
-                          disabled={busy}
-                          onClick={() => setAAttribuer([g.id])}
-                        >
-                          <UserPlus className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          title="Rendre ce créneau à son titulaire"
-                          disabled={busy}
-                          onClick={() => agir([g.id], "rendre")}
-                        >
-                          <Undo2 className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          title="Supprimer ce créneau du planning"
-                          disabled={busy}
-                          onClick={() => agir([g.id], "supprimer")}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
+                    <TD className="text-xs text-muted-foreground">{r.roomNom ?? "—"}</TD>
+                    <TD className="whitespace-nowrap text-right text-xs text-muted-foreground">
+                      {quand(r.repriseLe)}
                     </TD>
                   </TR>
                 ))}
@@ -323,6 +509,13 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
       )}
     </div>
   );
+}
+
+// Horodatage de la reprise, en clair : « 10/12/2026 à 09:45 ».
+function quand(iso: string): string {
+  const d = new Date(iso);
+  const deuxChiffres = (n: number) => String(n).padStart(2, "0");
+  return `${dateFr(d.toISOString().slice(0, 10))} à ${deuxChiffres(d.getHours())}:${deuxChiffres(d.getMinutes())}`;
 }
 
 // La RH désigne elle-même qui reprend, sans attendre qu'un volontaire se
