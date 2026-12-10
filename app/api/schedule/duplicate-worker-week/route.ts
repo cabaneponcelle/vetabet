@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAdminApi, badRequest } from "@/lib/api";
+import { congeActivityId, appliquerCongesSurPeriode } from "@/lib/leaves";
 
 const dateRe = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -57,11 +58,14 @@ export async function POST(req: NextRequest) {
     return badRequest("Choisissez au moins une semaine différente de la semaine source.");
   }
 
+  const congeId = await congeActivityId();
   const sourceItems = await prisma.scheduleItem.findMany({
     where: {
       status: "DRAFT",
       workerId,
       date: { gte: new Date(srcStart), lte: new Date(srcEnd) },
+      // Un congé vaut pour ses dates : le recopier inventerait des absences.
+      OR: [{ activityId: null }, { activityId: { not: congeId } }],
     },
   });
   if (sourceItems.length === 0) {
@@ -81,6 +85,8 @@ export async function POST(req: NextRequest) {
             status: "DRAFT",
             workerId,
             date: { gte: new Date(tStart), lte: new Date(tEnd) },
+            // On ne touche pas aux blocs « Congé » des congés approuvés.
+            OR: [{ activityId: null }, { activityId: { not: congeId } }],
           },
         });
         replaced += del.count;
@@ -106,5 +112,12 @@ export async function POST(req: NextRequest) {
     }
   });
 
-  return NextResponse.json({ ok: true, created, replaced, weeks: cibles.length });
+  // Les semaines copiées peuvent recouvrir des congés accordés.
+  const conges = await appliquerCongesSurPeriode(
+    new Date(cibles[0]),
+    new Date(cibles[cibles.length - 1] + 6 * DAY),
+    workerId,
+  );
+
+  return NextResponse.json({ ok: true, created, replaced, weeks: cibles.length, conges });
 }

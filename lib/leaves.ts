@@ -63,7 +63,7 @@ export async function appliquerConge(
         workerId: leave.workerId,
         date: periode,
         aReprendre: false,
-        activityId: { not: activityId },
+        OR: [{ activityId: null }, { activityId: { not: activityId } }],
       },
       data: { aReprendre: true },
     });
@@ -97,4 +97,81 @@ export async function appliquerConge(
     rendus += res.count;
   }
   return { joursConge: 0, liberes: 0, rendus };
+}
+
+/**
+ * Remet les congés approuvés en place sur une période du brouillon, après une
+ * écriture en masse (semaines types, duplication) qui a pu les écraser :
+ * repose les blocs « Congé » manquants et libère les créneaux fraîchement
+ * posés sur des journées de congé.
+ *
+ * Sans cela, dupliquer une semaine ou appliquer une semaine type effaçait les
+ * congés déjà accordés : la personne redevenait planifiée, et l'absence
+ * disparaissait du planning sans que personne ne soit prévenu.
+ */
+export async function appliquerCongesSurPeriode(
+  debut: Date,
+  fin: Date,
+  workerId?: string,
+): Promise<{ blocs: number; liberes: number }> {
+  const activityId = await congeActivityId();
+  const leaves = await prisma.leaveRequest.findMany({
+    where: {
+      status: "APPROUVE",
+      dateDebut: { lte: fin },
+      dateFin: { gte: debut },
+      ...(workerId ? { workerId } : {}),
+    },
+  });
+
+  let blocs = 0;
+  let liberes = 0;
+  for (const leave of leaves) {
+    const from = new Date(Math.max(leave.dateDebut.getTime(), debut.getTime()));
+    const to = new Date(Math.min(leave.dateFin.getTime(), fin.getTime()));
+
+    const existants = await prisma.scheduleItem.findMany({
+      where: {
+        workerId: leave.workerId,
+        activityId,
+        status: "DRAFT",
+        date: { gte: from, lte: to },
+      },
+      select: { date: true },
+    });
+    const deja = new Set(existants.map((e) => e.date.getTime()));
+
+    const manquants = [];
+    for (let ms = from.getTime(); ms <= to.getTime(); ms += JOUR_MS) {
+      if (deja.has(ms)) continue;
+      manquants.push({
+        titre: "Congé",
+        date: new Date(ms),
+        heureDebut: "07:00",
+        heureFin: "23:00",
+        status: "DRAFT" as const,
+        workerId: leave.workerId,
+        activityId,
+        createdBy: "leave",
+      });
+    }
+    if (manquants.length > 0) {
+      blocs += (await prisma.scheduleItem.createMany({ data: manquants })).count;
+    }
+
+    const res = await prisma.scheduleItem.updateMany({
+      where: {
+        workerId: leave.workerId,
+        date: { gte: from, lte: to },
+        aReprendre: false,
+        // « activityId not X » laisse de côté les créneaux sans activité
+        // (NULL != X vaut NULL en SQL) : il faut les nommer explicitement.
+        OR: [{ activityId: null }, { activityId: { not: activityId } }],
+      },
+      data: { aReprendre: true },
+    });
+    liberes += res.count;
+  }
+
+  return { blocs, liberes };
 }

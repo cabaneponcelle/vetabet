@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAdminApi, badRequest } from "@/lib/api";
 import { loadTemplateSlots, creneauxDepuisTemplate } from "@/lib/templates";
+import { congeActivityId, appliquerCongesSurPeriode } from "@/lib/leaves";
 import { getAncreRoulement, lundiDe, rangRoulement } from "@/lib/roulement";
 
 const schema = z.object({
@@ -36,7 +37,11 @@ export async function POST(req: NextRequest) {
   }
   const { workerId, remplacer, semaine: semaineImposee } = parsed.data;
 
-  const [slots, ancre] = await Promise.all([loadTemplateSlots(workerId), getAncreRoulement()]);
+  const [slots, ancre, congeId] = await Promise.all([
+    loadTemplateSlots(workerId),
+    getAncreRoulement(),
+    congeActivityId(),
+  ]);
   if (slots.length === 0) {
     return badRequest("Aucune semaine type enregistrée pour cette sélection.");
   }
@@ -61,6 +66,9 @@ export async function POST(req: NextRequest) {
           status: "DRAFT",
           date: { gte: debut, lte: fin },
           ...(workerId ? { workerId } : {}),
+          // Les blocs « Congé » appartiennent aux congés approuvés : les
+          // effacer ferait disparaître l'absence du planning.
+          OR: [{ activityId: null }, { activityId: { not: congeId } }],
         },
       });
       retires += res.count;
@@ -76,5 +84,17 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, crees, retires, detail });
+  // Les semaines posées peuvent tomber sur des congés déjà accordés : on
+  // remet ces journées d'équerre (bloc Congé + créneaux à reprendre).
+  const premier = lundis[0];
+  const dernier = lundis[lundis.length - 1];
+  const [ay, am, ad] = premier.split("-").map(Number);
+  const [zy, zm, zd] = dernier.split("-").map(Number);
+  const conges = await appliquerCongesSurPeriode(
+    new Date(Date.UTC(ay, am - 1, ad)),
+    new Date(Date.UTC(zy, zm - 1, zd) + 6 * 86_400_000),
+    workerId,
+  );
+
+  return NextResponse.json({ ok: true, crees, retires, detail, conges });
 }
