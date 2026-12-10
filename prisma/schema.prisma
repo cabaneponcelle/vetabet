@@ -153,6 +153,11 @@ model ScheduleItem {
   // collègue le reprenne.
   aReprendre Boolean @default(false)
 
+  // Trace de la reprise : qui tenait le créneau avant (null = créneau ouvert)
+  // et quand il a été repris. Sert à l'historique et à l'export Excel.
+  repriseDe String?
+  repriseLe DateTime?
+
   // Pour un créneau PUBLISHED : id du créneau DRAFT dont il est la copie publiée.
   // Permet de mettre à jour (et non recréer) les copies publiées à chaque
   // publication, ce qui préserve les liens de réclamations.
@@ -177,6 +182,7 @@ model ScheduleItem {
   // parcourir tout le planning pour en extraire une semaine.
   @@index([status, date])
   @@index([aReprendre])
+  @@index([repriseLe])
   @@index([date])
   @@index([workerId])
   @@index([roomId])

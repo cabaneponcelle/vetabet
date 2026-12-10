@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Repeat, Trash2, Undo2, RefreshCw, Plus } from "lucide-react";
+import { Repeat, Trash2, Undo2, RefreshCw, Plus, FileSpreadsheet } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -121,6 +121,17 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            title="Classeur Excel : ce qui reste à reprendre, et ce qui a déjà été repris"
+            onClick={() => {
+              // Téléchargement direct : l'en-tête Content-Disposition fait le
+              // reste, la page ne bouge pas.
+              window.location.href = "/api/a-reprendre/export" + (tout ? "?tout=1" : "");
+            }}
+          >
+            <FileSpreadsheet className="h-4 w-4" /> Exporter en Excel
+          </Button>
           <Button variant="outline" onClick={load} disabled={busy}>
             <RefreshCw className="h-4 w-4" /> Actualiser
           </Button>

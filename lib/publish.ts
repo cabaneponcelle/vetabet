@@ -25,6 +25,8 @@ const CHAMPS = [
   "activityId",
   "createdBy",
   "aReprendre",
+  "repriseDe",
+  "repriseLe",
 ] as const;
 
 type Item = Prisma.ScheduleItemGetPayload<object>;
@@ -32,11 +34,13 @@ type Copie = Pick<Item, (typeof CHAMPS)[number]>;
 
 // La copie publiée est-elle encore fidèle au brouillon ?
 function aChange(copie: Item, brouillon: Copie): boolean {
-  return CHAMPS.some((c) =>
-    c === "date"
-      ? copie.date.getTime() !== brouillon.date.getTime()
-      : copie[c] !== brouillon[c],
-  );
+  return CHAMPS.some((c) => {
+    if (c === "date") return copie.date.getTime() !== brouillon.date.getTime();
+    if (c === "repriseLe") {
+      return (copie.repriseLe?.getTime() ?? null) !== (brouillon.repriseLe?.getTime() ?? null);
+    }
+    return copie[c] !== brouillon[c];
+  });
 }
 
 /**
@@ -85,6 +89,8 @@ export async function publishPlanning(): Promise<PublishResult> {
       activityId: d.activityId,
       createdBy: d.createdBy,
       aReprendre: d.aReprendre,
+      repriseDe: d.repriseDe,
+      repriseLe: d.repriseLe,
     };
     const existing = pubBySource.get(d.id);
     if (!existing) {

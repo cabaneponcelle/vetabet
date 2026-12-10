@@ -63,13 +63,14 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
 
   // Réassignation : brouillon + copie publiée (via sourceId) en une transaction.
   await prisma.$transaction(async (tx) => {
+    const trace = { repriseDe: item.workerId, repriseLe: new Date() };
     await tx.scheduleItem.update({
       where: { id },
-      data: { workerId: user.workerId, aReprendre: false },
+      data: { workerId: user.workerId, aReprendre: false, ...trace },
     });
     const maj = await tx.scheduleItem.updateMany({
       where: { sourceId: id, status: "PUBLISHED" },
-      data: { workerId: user.workerId, aReprendre: false },
+      data: { workerId: user.workerId, aReprendre: false, ...trace },
     });
     // Plage créée directement dans la bourse (renfort, poste vacant) : elle
     // n'a jamais été publiée. On publie la copie tout de suite, sinon le
@@ -89,6 +90,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
           roomId: item.roomId,
           activityId: item.activityId,
           createdBy: item.createdBy,
+          ...trace,
         },
       });
     }
