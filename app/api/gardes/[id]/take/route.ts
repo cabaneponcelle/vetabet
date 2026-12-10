@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireSession, badRequest } from "@/lib/api";
 import { dateStr } from "@/lib/schedule";
+import { reassigner } from "@/lib/gardes";
 import { overlaps } from "@/lib/conflicts";
 import { sendMail } from "@/lib/mail";
 import { getSetting } from "@/lib/settings";
@@ -61,40 +62,9 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
     ? `${item.worker.user.prenom} ${item.worker.user.nom}`.trim()
     : null;
 
-  // Réassignation : brouillon + copie publiée (via sourceId) en une transaction.
-  await prisma.$transaction(async (tx) => {
-    const trace = { repriseDe: item.workerId, repriseLe: new Date() };
-    await tx.scheduleItem.update({
-      where: { id },
-      data: { workerId: user.workerId, aReprendre: false, ...trace },
-    });
-    const maj = await tx.scheduleItem.updateMany({
-      where: { sourceId: id, status: "PUBLISHED" },
-      data: { workerId: user.workerId, aReprendre: false, ...trace },
-    });
-    // Plage créée directement dans la bourse (renfort, poste vacant) : elle
-    // n'a jamais été publiée. On publie la copie tout de suite, sinon le
-    // créneau repris n'apparaîtrait dans le planning qu'à la prochaine
-    // publication — alors qu'on promet qu'il est à vous immédiatement.
-    if (maj.count === 0) {
-      await tx.scheduleItem.create({
-        data: {
-          titre: item.titre,
-          description: item.description,
-          date: item.date,
-          heureDebut: item.heureDebut,
-          heureFin: item.heureFin,
-          status: "PUBLISHED",
-          sourceId: id,
-          workerId: user.workerId,
-          roomId: item.roomId,
-          activityId: item.activityId,
-          createdBy: item.createdBy,
-          ...trace,
-        },
-      });
-    }
-  });
+  // Réassignation : brouillon + copie publiée (via sourceId) en une
+  // transaction, exactement comme lorsque la RH attribue le créneau.
+  await prisma.$transaction((tx) => reassigner(tx, item, user.workerId!));
 
   // Email automatique à la RH.
   const emailRh = await getSetting("email_rh", "admin@vetabet.local");

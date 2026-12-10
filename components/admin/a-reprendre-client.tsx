@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Repeat, Trash2, Undo2, RefreshCw, Plus, FileSpreadsheet } from "lucide-react";
+import { Repeat, Trash2, Undo2, RefreshCw, Plus, FileSpreadsheet, UserPlus } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -27,6 +27,8 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
   const [activite, setActivite] = useState("");
   const [tout, setTout] = useState(false); // inclure les dates passées
   const [nouveauOuvert, setNouveauOuvert] = useState(false);
+  // Créneaux à attribuer : la sélection, ou la seule ligne cliquée.
+  const [aAttribuer, setAAttribuer] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -171,6 +173,13 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
             {sel.size > 0 ? `${sel.size} sélectionné(s)` : `${shown.length} créneau(x)`}
           </span>
           <Button
+            size="sm"
+            disabled={busy || sel.size === 0}
+            onClick={() => setAAttribuer([...sel])}
+          >
+            <UserPlus className="h-4 w-4" /> Attribuer à…
+          </Button>
+          <Button
             variant="outline"
             size="sm"
             disabled={busy || sel.size === 0}
@@ -189,7 +198,9 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
         </div>
       </div>
 
-      {msg && <p className="rounded-md bg-muted px-3 py-2 text-sm">{msg}</p>}
+      {msg && (
+        <p className="whitespace-pre-line rounded-md bg-muted px-3 py-2 text-sm">{msg}</p>
+      )}
 
       <Card>
         <CardContent className="p-0">
@@ -211,7 +222,7 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
                   <TH>Activité</TH>
                   <TH>Titulaire</TH>
                   <TH>Salle</TH>
-                  <TH className="text-right">Retirer</TH>
+                  <TH className="text-right">Actions</TH>
                 </TR>
               </THead>
               <TBody>
@@ -251,6 +262,14 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
                     <TD>
                       <div className="flex justify-end gap-1">
                         <Button
+                          size="sm"
+                          title="Attribuer ce créneau à un vétérinaire"
+                          disabled={busy}
+                          onClick={() => setAAttribuer([g.id])}
+                        >
+                          <UserPlus className="h-4 w-4" />
+                        </Button>
+                        <Button
                           variant="outline"
                           size="sm"
                           title="Rendre ce créneau à son titulaire"
@@ -278,6 +297,19 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
         </CardContent>
       </Card>
 
+      {aAttribuer && (
+        <AttribuerDialog
+          reference={reference}
+          ids={aAttribuer}
+          onClose={() => setAAttribuer(null)}
+          onDone={(texte) => {
+            setAAttribuer(null);
+            setMsg(texte);
+            load();
+          }}
+        />
+      )}
+
       {nouveauOuvert && (
         <NouvellePlageDialog
           reference={reference}
@@ -290,6 +322,116 @@ export function AReprendreClient({ reference }: { reference: ReferenceData }) {
         />
       )}
     </div>
+  );
+}
+
+// La RH désigne elle-même qui reprend, sans attendre qu'un volontaire se
+// manifeste dans l'onglet Gardes. Le créneau part dans le planning de la
+// personne — brouillon et planning publié — avec la trace de la reprise.
+function AttribuerDialog({
+  reference,
+  ids,
+  onClose,
+  onDone,
+}: {
+  reference: ReferenceData;
+  ids: string[];
+  onClose: () => void;
+  onDone: (texte: string) => void;
+}) {
+  const [workerId, setWorkerId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [refus, setRefus] = useState<{ date: string; heure: string; motif: string }[]>([]);
+
+  async function run() {
+    if (!workerId) {
+      setError("Choisissez un vétérinaire.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setRefus([]);
+    try {
+      const res = await fetch("/api/a-reprendre", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, action: "attribuer", workerId }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error ?? "Erreur");
+      if (j.traites === 0) {
+        setRefus(j.refus ?? []);
+        setError("Aucun créneau n'a pu être attribué.");
+        setBusy(false);
+        return;
+      }
+      type Refus = { date: string; heure: string; motif: string };
+      const ecartes: Refus[] = j.refus ?? [];
+      onDone(
+        `${j.traites} créneau(x) attribué(s) à ${j.nom}.` +
+          (ecartes.length > 0
+            ? "\nÉcartés :\n" +
+              ecartes.map((r) => `  • ${dateFr(r.date)} ${r.heure} — ${r.motif}`).join("\n")
+            : ""),
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onClose={onClose} title="Attribuer le créneau">
+      <div className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          {ids.length > 1
+            ? `Les ${ids.length} créneaux sélectionnés passent dans le planning de la personne choisie,`
+            : "Le créneau passe dans le planning de la personne choisie,"}{" "}
+          tout de suite et aussi dans le planning publié.
+        </p>
+
+        <div>
+          <Label>Vétérinaire</Label>
+          <Select value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
+            <option value="">— Choisir —</option>
+            {reference.workers
+              .filter((w) => w.actif !== false)
+              .map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.label}
+                </option>
+              ))}
+          </Select>
+        </div>
+
+        <p className="text-muted-foreground">
+          Une journée de congé ou un créneau déjà tenu à la même heure bloque
+          l&apos;attribution : ces lignes sont laissées de côté et listées ici.
+        </p>
+
+        {refus.length > 0 && (
+          <ul className="space-y-1 rounded-md bg-muted px-3 py-2">
+            {refus.map((r, i) => (
+              <li key={i}>
+                {dateFr(r.date)} {r.heure} — {r.motif}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {error && <p className="text-danger">{error}</p>}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="outline" onClick={onClose} disabled={busy}>
+            Annuler
+          </Button>
+          <Button onClick={run} disabled={busy || !workerId}>
+            {busy ? "Attribution…" : "Attribuer"}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
