@@ -18,9 +18,9 @@ export interface GardeReprenable {
   activityNom: string | null;
   activityCouleur: string | null;
   roomNom: string | null;
-  workerId: string;
-  workerNom: string; // titulaire libéré
-  enConge: boolean; // libéré par un congé (sinon : libéré à la main)
+  workerId: string | null;
+  workerNom: string | null; // titulaire libéré ; null = créneau ouvert (renfort, départ)
+  enConge: boolean; // libéré par un congé (sinon : libéré à la main ou créé ouvert)
 }
 
 interface Options {
@@ -56,7 +56,6 @@ export async function loadGardesReprenables(opts: Options = {}): Promise<GardeRe
 
   const out: GardeReprenable[] = [];
   for (const it of items) {
-    if (!it.workerId || !it.worker) continue;
     const d = dateStr(it.date);
     out.push({
       id: it.id,
@@ -69,8 +68,8 @@ export async function loadGardesReprenables(opts: Options = {}): Promise<GardeRe
       activityCouleur: it.activity?.couleur ?? null,
       roomNom: it.room?.nom ?? null,
       workerId: it.workerId,
-      workerNom: `${it.worker.user.prenom} ${it.worker.user.nom}`.trim(),
-      enConge: leaves.some(
+      workerNom: it.worker ? `${it.worker.user.prenom} ${it.worker.user.nom}`.trim() : null,
+      enConge: !!it.workerId && leaves.some(
         (l) => l.workerId === it.workerId && dateStr(l.dateDebut) <= d && dateStr(l.dateFin) >= d,
       ),
     });

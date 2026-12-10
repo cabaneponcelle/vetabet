@@ -24,7 +24,7 @@ export function WorkerGardes() {
   async function take(g: GardeReprenable) {
     if (
       !confirm(
-        `Reprendre la garde de ${g.workerNom} le ${dateLongFr(g.date)} de ${g.heureDebut} à ${g.heureFin} ?`,
+        `${g.workerNom ? `Reprendre la garde de ${g.workerNom}` : "Prendre ce créneau"} le ${dateLongFr(g.date)} de ${g.heureDebut} à ${g.heureFin} ?`,
       )
     )
       return;
@@ -48,8 +48,8 @@ export function WorkerGardes() {
           <Moon className="h-5 w-5 text-primary" /> Gardes à reprendre
         </h1>
         <p className="text-sm text-muted-foreground">
-          Créneaux de collègues partis en congé — cliquez pour les reprendre. Le planning est mis à
-          jour immédiatement et la RH est prévenue.
+          Créneaux laissés libres par un collègue absent, ou ouverts par la RH — cliquez pour les
+          prendre. Le planning est mis à jour immédiatement et la RH est prévenue.
         </p>
       </div>
 
@@ -86,14 +86,21 @@ export function WorkerGardes() {
                     </div>
                     {g.roomNom && <div className="text-xs text-muted-foreground">{g.roomNom}</div>}
                     <div className="mt-1 text-xs text-muted-foreground">
-                      Au lieu de <span className="font-medium text-foreground">{g.workerNom}</span>
-                      {g.enConge ? " (en congé)" : ""}
+                      {g.workerNom ? (
+                        <>
+                          Au lieu de{" "}
+                          <span className="font-medium text-foreground">{g.workerNom}</span>
+                          {g.enConge ? " (en congé)" : ""}
+                        </>
+                      ) : (
+                        <span className="font-medium text-foreground">Créneau ouvert</span>
+                      )}
                     </div>
                   </div>
                 </div>
                 <Button className="w-full" onClick={() => take(g)} disabled={busy === g.id}>
                   <HandHelping className="h-4 w-4" />
-                  {busy === g.id ? "Reprise…" : "Reprendre cette garde"}
+                  {busy === g.id ? "Reprise…" : g.workerNom ? "Reprendre cette garde" : "Prendre ce créneau"}
                 </Button>
               </CardContent>
             </Card>

@@ -21,7 +21,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
     where: { id },
     include: { worker: { include: { user: true } }, activity: true, room: true },
   });
-  if (!item || item.status !== "DRAFT" || !item.workerId) {
+  if (!item || item.status !== "DRAFT") {
     return NextResponse.json({ error: "Garde introuvable." }, { status: 404 });
   }
   if (item.workerId === user.workerId) return badRequest("Ce créneau est déjà le vôtre.");
@@ -57,19 +57,42 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
     );
   }
 
-  const ancienNom = `${item.worker!.user.prenom} ${item.worker!.user.nom}`.trim();
+  const ancienNom = item.worker
+    ? `${item.worker.user.prenom} ${item.worker.user.nom}`.trim()
+    : null;
 
   // Réassignation : brouillon + copie publiée (via sourceId) en une transaction.
-  await prisma.$transaction([
-    prisma.scheduleItem.update({
+  await prisma.$transaction(async (tx) => {
+    await tx.scheduleItem.update({
       where: { id },
       data: { workerId: user.workerId, aReprendre: false },
-    }),
-    prisma.scheduleItem.updateMany({
+    });
+    const maj = await tx.scheduleItem.updateMany({
       where: { sourceId: id, status: "PUBLISHED" },
       data: { workerId: user.workerId, aReprendre: false },
-    }),
-  ]);
+    });
+    // Plage créée directement dans la bourse (renfort, poste vacant) : elle
+    // n'a jamais été publiée. On publie la copie tout de suite, sinon le
+    // créneau repris n'apparaîtrait dans le planning qu'à la prochaine
+    // publication — alors qu'on promet qu'il est à vous immédiatement.
+    if (maj.count === 0) {
+      await tx.scheduleItem.create({
+        data: {
+          titre: item.titre,
+          description: item.description,
+          date: item.date,
+          heureDebut: item.heureDebut,
+          heureFin: item.heureFin,
+          status: "PUBLISHED",
+          sourceId: id,
+          workerId: user.workerId,
+          roomId: item.roomId,
+          activityId: item.activityId,
+          createdBy: item.createdBy,
+        },
+      });
+    }
+  });
 
   // Email automatique à la RH.
   const emailRh = await getSetting("email_rh", "admin@vetabet.local");
@@ -78,7 +101,9 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
     to: emailRh,
     subject: `Garde reprise — ${dateFr(d)}`,
     text:
-      `${user.name} a repris la garde de ${ancienNom}.\n\n` +
+      (ancienNom
+        ? `${user.name} a repris la garde de ${ancienNom}.\n\n`
+        : `${user.name} a pris en charge un créneau ouvert.\n\n`) +
       `Date : ${dateFr(d)}\nHoraire : ${item.heureDebut}–${item.heureFin}\n` +
       `Activité : ${quoi}${item.room ? `\nSalle : ${item.room.nom}` : ""}\n\n` +
       `Le planning (brouillon et publié) a été mis à jour automatiquement.`,

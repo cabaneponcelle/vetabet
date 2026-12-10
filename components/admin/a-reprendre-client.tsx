@@ -1,25 +1,32 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Repeat, Trash2, Undo2, RefreshCw } from "lucide-react";
+import { Repeat, Trash2, Undo2, RefreshCw, Plus } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
-import { dateFr } from "@/lib/utils";
+import { Dialog } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { dateFr, addDaysStr } from "@/lib/utils";
+import type { ReferenceData } from "@/lib/reference";
 import type { GardeReprenable } from "@/lib/gardes";
+
+const OUVERT = "Créneau ouvert"; // libellé des créneaux sans titulaire
 
 // Écran RH de la bourse aux gardes : tout ce qui a quitté le planning d'une
 // personne en congé atterrit ici. Deux issues possibles pour chaque ligne —
 // un collègue la reprend (onglet Gardes), ou la RH la retire parce que ce
 // créneau n'a tout simplement pas lieu d'être pendant l'absence.
-export function AReprendreClient() {
+export function AReprendreClient({ reference }: { reference: ReferenceData }) {
   const [items, setItems] = useState<GardeReprenable[] | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [travailleur, setTravailleur] = useState("");
   const [activite, setActivite] = useState("");
   const [tout, setTout] = useState(false); // inclure les dates passées
+  const [nouveauOuvert, setNouveauOuvert] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -33,7 +40,10 @@ export function AReprendreClient() {
   }, [load]);
 
   const travailleurs = useMemo(
-    () => [...new Set((items ?? []).map((i) => i.workerNom))].sort((a, b) => a.localeCompare(b)),
+    () =>
+      [...new Set((items ?? []).map((i) => i.workerNom ?? OUVERT))].sort((a, b) =>
+        a.localeCompare(b),
+      ),
     [items],
   );
   const activites = useMemo(
@@ -48,7 +58,7 @@ export function AReprendreClient() {
     () =>
       (items ?? []).filter(
         (i) =>
-          (!travailleur || i.workerNom === travailleur) &&
+          (!travailleur || (i.workerNom ?? OUVERT) === travailleur) &&
           (!activite || (i.activityNom ?? i.titre ?? "Sans activité") === activite),
       ),
     [items, travailleur, activite],
@@ -110,9 +120,14 @@ export function AReprendreClient() {
             l&apos;onglet Gardes. Retirez ceux qui n&apos;ont pas à être repris.
           </p>
         </div>
-        <Button variant="outline" onClick={load} disabled={busy}>
-          <RefreshCw className="h-4 w-4" /> Actualiser
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={load} disabled={busy}>
+            <RefreshCw className="h-4 w-4" /> Actualiser
+          </Button>
+          <Button onClick={() => setNouveauOuvert(true)}>
+            <Plus className="h-4 w-4" /> Créer une plage
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -212,8 +227,14 @@ export function AReprendreClient() {
                       </span>
                     </TD>
                     <TD className="whitespace-nowrap">
-                      {g.workerNom}{" "}
-                      {!g.enConge && <Badge variant="warning">libéré à la main</Badge>}
+                      {g.workerNom ? (
+                        <>
+                          {g.workerNom}{" "}
+                          {!g.enConge && <Badge variant="warning">libéré à la main</Badge>}
+                        </>
+                      ) : (
+                        <Badge variant="primary">créneau ouvert</Badge>
+                      )}
                     </TD>
                     <TD className="text-xs text-muted-foreground">{g.roomNom ?? "—"}</TD>
                     <TD>
@@ -245,6 +266,205 @@ export function AReprendreClient() {
           )}
         </CardContent>
       </Card>
+
+      {nouveauOuvert && (
+        <NouvellePlageDialog
+          reference={reference}
+          onClose={() => setNouveauOuvert(false)}
+          onDone={(n) => {
+            setNouveauOuvert(false);
+            setMsg(`${n} plage(s) ajoutée(s) à la liste.`);
+            load();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+// Ajout d'une plage directement dans la bourse : un renfort (urgences en plus
+// un soir), ou le service d'un vétérinaire parti que personne ne reprend
+// encore. Le titulaire est facultatif — sans lui, le créneau est « ouvert ».
+function NouvellePlageDialog({
+  reference,
+  onClose,
+  onDone,
+}: {
+  reference: ReferenceData;
+  onClose: () => void;
+  onDone: (n: number) => void;
+}) {
+  const aujourdhui = new Date().toISOString().slice(0, 10);
+  const [form, setForm] = useState({
+    date: aujourdhui,
+    jusquau: "",
+    heureDebut: "09:00",
+    heureFin: "12:00",
+    activityId: "",
+    roomId: "",
+    workerId: "",
+    titre: "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function set<K extends keyof typeof form>(k: K, v: string) {
+    setForm((f) => ({ ...f, [k]: v }));
+  }
+
+  // Une plage par journée de la période (vide = la seule date de début).
+  const jours: string[] = [];
+  if (form.date) {
+    const fin = form.jusquau && form.jusquau >= form.date ? form.jusquau : form.date;
+    for (let d = form.date; d <= fin; d = addDaysStr(d, 1)) jours.push(d);
+  }
+
+  async function run() {
+    if (jours.length === 0) {
+      setError("Date manquante.");
+      return;
+    }
+    if (form.heureFin <= form.heureDebut) {
+      setError("L'heure de fin doit être après l'heure de début.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      for (const date of jours) {
+        const res = await fetch("/api/schedule-items", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            date,
+            heureDebut: form.heureDebut,
+            heureFin: form.heureFin,
+            activityId: form.activityId || null,
+            roomId: form.roomId || null,
+            workerId: form.workerId || null,
+            titre: form.titre || null,
+            aReprendre: true,
+          }),
+        });
+        if (!res.ok) {
+          const j = await res.json().catch(() => ({}));
+          throw new Error(j.error ?? "Erreur lors de la création");
+        }
+      }
+      onDone(jours.length);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onClose={onClose} title="Créer une plage à reprendre">
+      <div className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          La plage part directement dans l&apos;onglet Gardes, où n&apos;importe qui peut la
+          prendre. Laissez le titulaire vide pour un créneau ouvert (renfort, poste d&apos;un
+          vétérinaire parti).
+        </p>
+
+        <div>
+          <Label>Type d&apos;activité</Label>
+          <Select value={form.activityId} onChange={(e) => set("activityId", e.target.value)}>
+            <option value="">— Aucune —</option>
+            {reference.activities.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label>Du</Label>
+            <Input type="date" value={form.date} onChange={(e) => set("date", e.target.value)} />
+          </div>
+          <div>
+            <Label>Jusqu&apos;au (facultatif)</Label>
+            <Input
+              type="date"
+              value={form.jusquau}
+              onChange={(e) => set("jusquau", e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label>Début</Label>
+            <Input
+              type="time"
+              value={form.heureDebut}
+              onChange={(e) => set("heureDebut", e.target.value)}
+            />
+          </div>
+          <div>
+            <Label>Fin</Label>
+            <Input
+              type="time"
+              value={form.heureFin}
+              onChange={(e) => set("heureFin", e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label>Titulaire (facultatif)</Label>
+            <Select value={form.workerId} onChange={(e) => set("workerId", e.target.value)}>
+              <option value="">— Créneau ouvert —</option>
+              {reference.workers.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.label}
+                  {w.actif === false ? " (inactif)" : ""}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <Label>Salle (facultatif)</Label>
+            <Select value={form.roomId} onChange={(e) => set("roomId", e.target.value)}>
+              <option value="">— Aucune —</option>
+              {reference.rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.label}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+
+        <div>
+          <Label>Précision (facultatif)</Label>
+          <Input
+            value={form.titre}
+            onChange={(e) => set("titre", e.target.value)}
+            placeholder="Ex. Renfort urgences"
+          />
+        </div>
+
+        <p className="text-muted-foreground">
+          {jours.length > 1
+            ? `${jours.length} plages seront créées, une par jour du ${dateFr(jours[0])} au ${dateFr(jours[jours.length - 1])}.`
+            : `1 plage le ${form.date ? dateFr(form.date) : "—"}.`}
+        </p>
+
+        {error && <p className="text-danger">{error}</p>}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="outline" onClick={onClose} disabled={busy}>
+            Annuler
+          </Button>
+          <Button onClick={run} disabled={busy}>
+            {busy ? "Création…" : "Créer"}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }

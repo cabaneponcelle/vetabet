@@ -49,6 +49,7 @@ export async function POST(req: NextRequest) {
       workerId: d.workerId || null,
       roomId: d.roomId || null,
       activityId: d.activityId || null,
+      aReprendre: d.aReprendre ?? false,
       createdBy: guard.session!.user.id,
     },
     include: itemInclude,
